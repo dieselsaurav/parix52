@@ -205,8 +205,11 @@ No F10 F1 F2 F3    Pause          No No     No    No   No   No
              Space Menu           No No
 """
 
-# Layer 6 — MOUSE (hold TAB). Pointer on the right home row, scroll below,
-# buttons on the thumbs. ZMK MCLK/LCLK/RCLK = RMK Btn3/Btn1/Btn2.
+# Layer 6 — MOUSE (hold the top-left Grave key, or touch the trackpad).
+# Pointer on the right home row, scroll below, left / right click on both
+# pairs of thumbs: the left pair is what the free hand reaches while the right
+# hand is on the pad, the right pair serves keyboard mousing from Grave.
+# ZMK MCLK/LCLK/RCLK = RMK Btn3/Btn1/Btn2.
 [[keymap.layer]]
 name = "MOUSE"
 keys = """
@@ -214,7 +217,7 @@ No No   No   No    No     No    No             No             No           No   
 No No   No   No    No     No    No             No             No           No              No No
 No LGui LAlt LCtrl LShift No    MouseLeft      MouseDown      MouseUp      MouseRight      No No
 No No   No   No    No     No    MouseWheelLeft MouseWheelDown MouseWheelUp MouseWheelRight No No
-                   No     No    MouseBtn1      MouseBtn2
+                   MouseBtn1 MouseBtn2 MouseBtn1  MouseBtn2
 """
 
 # Layer 7 — DISPOFF (toggled by TG(7) on MEDIA). Fully transparent; only
@@ -352,7 +355,8 @@ id = 0
 curved_overlay = true
 dr = "P0_09"
 # Touching the pad holds the MOUSE layer (6) for 650 ms after the last motion:
-# right thumbs become left / right click, right home row the wheel keys.
+# the left thumbs become left / right click for the hand that is not on the
+# pad, the right home row the wheel keys.
 auto_layer = 6
 auto_layer_timeout_ms = 650
 # Scroll ring: the outer 20 % of the pad (a 4 mm band) is a wheel, one tick
@@ -366,7 +370,7 @@ ring_width_percent = 20
 ring_degrees_per_tick = 15
 cursor_divisor = 3
 # Tap to click: a touch under 200 ms that stays where it landed is a left
-# click. Right click stays on the Backspace thumb while the pad is in use.
+# click. Right click is the left Tab thumb while the pad is in use.
 tap = true
 tap_term_ms = 200
 # Cursor glide: lift the finger while it is still moving and the cursor
