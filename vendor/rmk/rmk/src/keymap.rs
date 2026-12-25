@@ -119,6 +119,12 @@ struct KeyMapInner<'a> {
     hand: &'a [Hand],
     /// Mouse button state
     mouse_buttons: u8,
+    /// PARIX PATCH (2026-12-23): the layer a pointing device is holding on,
+    /// kept apart from `layer_state`. The trackpad used to set and clear the
+    /// layer's one flag, which the layer keys also own: its timeout switched
+    /// the layer off under a held layer key, and a layer key let go switched
+    /// it off under a moving finger. A layer is on when either says so.
+    auto_layer: Option<u8>,
     /// VIA/Vial layout options; persisted via `LayoutOption`
     layout_option: u32,
     macros: Macros<'a>,
@@ -242,7 +248,7 @@ impl KeyMapInner<'_> {
         }
 
         for layer_idx in (0..self.num_layer).rev() {
-            if self.layer_state[layer_idx] || layer_idx as u8 == self.behavior.default_layer {
+            if self.layer_on(layer_idx) || layer_idx as u8 == self.behavior.default_layer {
                 let action = self.get_action_at(event.pos, layer_idx);
                 if action == KeyAction::Transparent {
                     continue;
@@ -260,9 +266,14 @@ impl KeyMapInner<'_> {
         KeyAction::No
     }
 
+    /// Whether `layer_idx` is on, by its own flag or held on by a pointing device.
+    fn layer_on(&self, layer_idx: usize) -> bool {
+        self.layer_state[layer_idx] || self.auto_layer == Some(layer_idx as u8)
+    }
+
     fn get_activated_layer(&self) -> u8 {
         for layer_idx in (0..self.num_layer).rev() {
-            if self.layer_state[layer_idx] || layer_idx as u8 == self.behavior.default_layer {
+            if self.layer_on(layer_idx) || layer_idx as u8 == self.behavior.default_layer {
                 return layer_idx as u8;
             }
         }
@@ -412,6 +423,7 @@ impl<'a> KeyMap<'a> {
                 behavior,
                 hand,
                 mouse_buttons: 0,
+                auto_layer: None,
                 layout_option: data.layout_option,
                 macros,
                 #[cfg(feature = "host_lock")]
@@ -547,7 +559,20 @@ impl<'a> KeyMap<'a> {
     pub(crate) fn is_layer_active(&self, layer_num: u8) -> bool {
         let inner = self.inner.borrow();
         let idx = layer_num as usize;
-        idx < inner.num_layer && inner.layer_state[idx]
+        idx < inner.num_layer && inner.layer_on(idx)
+    }
+
+    /// PARIX PATCH: the layer a pointing device holds on (`None`: none). It
+    /// does not touch the layer's own flag, so layer keys and the pointing
+    /// device cannot undo each other.
+    pub(crate) fn set_auto_layer(&self, layer: Option<u8>) {
+        let mut inner = self.inner.borrow_mut();
+        if inner.auto_layer == layer || layer.is_some_and(|l| l as usize >= inner.num_layer) {
+            return;
+        }
+        inner.auto_layer = layer;
+        let top = inner.get_activated_layer();
+        publish_event(LayerChangeEvent::new(top));
     }
 
     pub(crate) fn num_layer(&self) -> usize {
@@ -861,6 +886,42 @@ mod test {
         fill_vec(&mut forks);
 
         assert_eq!(forks.len(), FORK_MAX_NUM);
+    }
+
+    /// PARIX PATCH (2026-12-23): the layer a pointing device holds on and the
+    /// layer's own flag do not undo each other.
+    #[test]
+    fn auto_layer_and_layer_keys_do_not_undo_each_other() {
+        use crate::config::{BehaviorConfig, PositionalConfig};
+        use crate::keymap::{KeyMap, KeymapData};
+
+        let mut data = KeymapData::<1, 1, 4>::new([[[k!(A)]], [[k!(B)]], [[k!(C)]], [[k!(D)]]]);
+        let mut behavior = BehaviorConfig::default();
+        let positional = PositionalConfig::<1, 1>::default();
+        let keymap = KeyMap::build(&mut data, &mut behavior, &positional);
+
+        // The pointing device alone.
+        keymap.set_auto_layer(Some(2));
+        assert_eq!(keymap.active_layer(), 2);
+        keymap.set_auto_layer(None);
+        assert_eq!(keymap.active_layer(), 0);
+
+        // Its timeout under a held layer key: the layer stays.
+        keymap.set_auto_layer(Some(2));
+        keymap.activate_layer(2);
+        keymap.set_auto_layer(None);
+        assert!(keymap.is_layer_active(2));
+
+        // The layer key let go under a moving finger: the layer stays.
+        keymap.set_auto_layer(Some(2));
+        keymap.deactivate_layer(2);
+        assert!(keymap.is_layer_active(2));
+        keymap.set_auto_layer(None);
+        assert!(!keymap.is_layer_active(2));
+
+        // Out of range changes nothing (no panic).
+        keymap.set_auto_layer(Some(99));
+        assert_eq!(keymap.active_layer(), 0);
     }
 
     #[test]

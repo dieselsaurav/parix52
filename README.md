@@ -31,7 +31,7 @@ This page is the manual. The keyboard is designed and built by
    The keys light up in a rainbow and the left half's screen comes on. The two halves find
    each other by themselves.
 3. **Pair.** Open your computer's Bluetooth settings and choose **Parix 52**. The screen
-   shows `BT1?` while it waits and `BT1` once connected. No Bluetooth? Plug the left half
+   shows `BT1?` while it waits and `BT1` once connected. No Bluetooth? Plug the right half
    in by USB and it types over the cable.
 4. **Type.** The base layer is QWERTY. Hold a thumb key to reach another layer: Space for
    media and lights, Tab for arrows, Enter for symbols, Backspace for numbers. The lit keys
@@ -79,10 +79,11 @@ and you get the tap, so a quick "space, n" is always a space and an n.
 
 ## Connecting: USB and Bluetooth
 
-The **left half is the brain**: it connects to the computer and runs the keymap. The
-right half connects to the left over Bluetooth by itself; nothing to pair there.
+The **right half is the brain**: it connects to the computer, runs the keymap and reads
+the trackpad. The left half connects to the right over Bluetooth by itself; nothing to
+pair there.
 
-- **USB:** plug the left half in. It types over USB whenever Bluetooth is not connected.
+- **USB:** plug the right half in. It types over USB whenever Bluetooth is not connected.
 - **Bluetooth:** pair "Parix 52" in your computer's Bluetooth settings. Four computers can
   be remembered, one per profile. With Space held:
 
@@ -116,11 +117,11 @@ The right half carries a 40 mm Cirque trackpad.
   keys are mouse buttons, **Enter = left click, Backspace = right click**, the right
   home row moves the pointer in steps and the row below it scrolls. The lights turn
   cyan while this layer is on. You can also hold `` ` `` to reach the same layer.
-- After a minute without any key or pointer move the keyboard sleeps and the pad is
+- After ten minutes without any key or pointer move the keyboard sleeps and the pad is
   switched off with the lights: press any key first, then use the pad.
 
-The trackpad only works with the right half linked to the left; it needs no pairing of
-its own.
+The trackpad is on the half that talks to the computer, so it works with the right half
+alone; it needs no pairing of its own.
 
 ## Lights and screens
 
@@ -163,7 +164,7 @@ The left half has a small screen (the right has the trackpad in its place):
 | Where | What |
 |---|---|
 | Top left | The layer in use |
-| Top right | The links to your computer: `USB` when one is plugged in, and `BT` with the profile number (1–4). **The one in the filled box is where your typing is going.** `BT2` alone = connected; `BT2..` = paired, looking for its computer; `BT2?` = nothing paired on this profile, open for pairing. Space + N chooses between the two. If the one you chose cannot be used (Bluetooth chosen but its computer is not connected), typing stays on the other and your choice is shown as an **outline**; it takes over as soon as it connects |
+| Top right | The links to your computer: `USB` when one is plugged in, and `BT` with the profile number (1–4). **The one in the filled box is where your typing is going.** `BT2` alone = connected; `BT2..` = paired, looking for its computer; `BT2-` = paired but quiet: its computer let the link go, and the keyboard waits for you to press a key before it looks again; `BT2?` = nothing paired on this profile, open for pairing. Space + N chooses between the two. If the one you chose cannot be used (Bluetooth chosen but its computer is not connected), typing stays on the other and your choice is shown as an **outline**; it takes over as soon as it connects |
 | Bottom left | The modifiers held right now, as their Mac symbols (⌘ ⌥ ⌃ ⇧), and a boxed **A** while Caps Lock is on |
 | Bottom right | Both batteries, left then right, with a bar under each. A bolt replaces the letter while that half is plugged in and charging; `--` means the right half is not linked |
 
@@ -176,16 +177,16 @@ Each half takes a 3.7 V lithium-polymer cell on a JST-PH plug, switched by the s
 switch on the board. Charging is through the USB port of each half, at about 300 mA
 (the controller's charge-current jumper is bridged at the workshop; roughly four to five
 hours for the 1200 mAh cell); the charger works whether the switch is on or
-off. The left half reports its level to the computer; the screen shows both halves.
+off. The right half reports its level to the computer; the screen shows both halves.
 
 The percentage is an estimate from the cell's voltage, read along a lithium-polymer
-discharge curve and smoothed over a few seconds. Expect it to be right to within about
+discharge curve and smoothed over several minutes (a reading every 30 seconds). Expect it to be right to within about
 five to ten points; it reads a few points high while a half is charging (the bolt on
 the screen), and settles a few minutes after unplugging.
 
 The lights are most of the power budget: a half with its lights on draws around
 60–100 mA, and the LED chips keep taking about 15 mA even when dark, until the keyboard
-sleeps and switches their supply off. With the one-minute sleep, a day of normal use costs roughly 150–300 mAh per half. Use the slide
+sleeps and switches their supply off. With the lights dark after a minute and sleep after ten, a day of normal use costs roughly 150–300 mAh per half. Use the slide
 switch when the keyboard is put away for long.
 
 ## Changing the keymap with Vial
@@ -193,15 +194,16 @@ switch when the keyboard is put away for long.
 The keymap can be edited live, no reflashing, with [Vial](https://get.vial.today)
 (desktop app) or [vial.rocks](https://vial.rocks) in Chrome.
 
-1. Connect the **left half by USB**. If it is also connected over Bluetooth, Vial may
+1. Connect the **right half by USB**. If it is also connected over Bluetooth, Vial may
    pick the Bluetooth entry and fail: disconnect it in the computer's Bluetooth menu
    first, or choose the other "Parix 52" in Vial's device list.
 2. Open Vial. When it asks you to unlock, **hold both left thumb keys** (Space and Tab)
    until it continues.
 3. Change keys, layers, combos; every change is saved on the keyboard at once.
 
-Vial keeps its changes in the keyboard's memory. A firmware update that changes the
-keymap file resets them (the update says so); plain firmware updates keep them.
+Vial keeps its changes in the keyboard's memory, on the right half. A firmware update
+that changes the keymap file resets them (the update says so); plain firmware updates
+keep them.
 
 ## Updating the firmware
 
@@ -210,8 +212,8 @@ The latest firmware built from this repository is always at
 
 | File | Goes on |
 |---|---|
-| `parix52-rmk-central.uf2` | the **left** half |
-| `parix52-rmk-peripheral.uf2` | the **right** half |
+| `parix52-rmk-left.uf2` | the **left** half |
+| `parix52-rmk-right.uf2` | the **right** half (the one that connects to the computer) |
 | `parix52-rmk-reset.uf2` | either half, only to wipe its memory (see below) |
 
 To flash a half:
@@ -224,7 +226,7 @@ To flash a half:
    the copy failed at the very end, that is normal; the half had already restarted.)
 
 Update both halves from the same release; they must match. Changes that only touch the
-keymap need only the left half.
+keymap need only the right half.
 
 **Memory wipe.** When the keymap file (`config/keyboard.toml`) changes between releases,
 the first start of the new firmware clears the keyboard's stored settings: Bluetooth
@@ -238,7 +240,7 @@ disconnecting.** The computer still holds an old pairing. Forget the device in t
 Bluetooth settings and pair again.
 
 **Keys from one half don't type.** The halves have lost each other. Switch both off at
-the slide switch, wait a few seconds, switch the left on first, then the right.
+the slide switch, wait a few seconds, switch the right on first, then the left.
 
 **A half won't take a firmware file / the `NICENANO` drive never appears.** Try the
 double-tap on the reset button again (two presses within half a second); try another
@@ -257,7 +259,7 @@ Then flash the normal firmware for that half again.
 ```sh
 rustup target add thumbv7em-none-eabihf
 cargo install cargo-make
-cargo make uf2            # build/parix52-rmk-{central,peripheral,reset}.uf2
+cargo make uf2            # build/parix52-rmk-{left,right,reset}.uf2
 cargo make keymap         # docs/keymap.svg (needs: pip install keymap-drawer==0.23.0)
 ```
 
@@ -272,7 +274,7 @@ Where things are:
 |---|---|
 | `config/keyboard.toml` | The keymap and the whole hardware description: pins, layers, combos, tap-hold timing, Bluetooth, trackpad, storage. Read at compile time. Changing it wipes the keyboard's stored settings at the next start. |
 | `config/vial.json` | The layout as Vial draws it; also the source of the key positions in `docs/keymap.svg` |
-| `src/central.rs`, `src/peripheral.rs` | The two binaries, one per half |
+| `src/central.rs`, `src/peripheral.rs` | The two binaries: `central` is the right half, `peripheral` the left |
 | `src/rgb.rs`, `src/rgb_map.rs` | The LED driver (nRF PWM, SK6812 timing) and the per-key colours per layer |
 | `src/status.rs` | The left half's screen |
 | `src/reset.rs` | The memory-wipe image |
@@ -294,7 +296,7 @@ display header (SSD1306 OLED on the left, the Cirque TM040040 trackpad on the ri
 | Trackpad MISO, data-ready (right half) | 9, 10 | P1.06, P0.09 |
 
 Matrix 5 rows × 12 columns, COL2ROW; row 4 is the thumb row (two keys a side).
-Left half = central, right half = peripheral; the halves find each other by fixed
+Right half = central, left half = peripheral; the halves find each other by fixed
 Bluetooth addresses set in `keyboard.toml`.
 
 **Going back to ZMK or another firmware:** RMK uses Nordic's newer Bluetooth controller

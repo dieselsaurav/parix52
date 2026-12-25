@@ -72,7 +72,9 @@ pub use input::{
 pub use split::ClearPeerEvent;
 #[cfg(feature = "split")]
 pub use split::{CentralConnectedEvent, PeripheralBatteryEvent, PeripheralConnectedEvent};
-pub use state::{LayerChangeEvent, LedIndicatorEvent, LightEvent, SleepStateEvent, WpmUpdateEvent};
+pub use state::{LayerChangeEvent, LedIndicatorEvent, LightEvent, PanelEvent, SleepStateEvent, WpmUpdateEvent};
+#[cfg(feature = "split")]
+pub(crate) use state::current_layer;
 
 /// Trait for event publishers
 pub trait EventPublisher {

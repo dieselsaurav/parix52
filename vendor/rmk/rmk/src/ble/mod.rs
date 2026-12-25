@@ -310,6 +310,9 @@ async fn run_ble_keyboard<
             let now = Instant::now();
             let deadline = *adv_deadline.get_or_insert(now + Duration::from_secs(300));
             let timeout = deadline.saturating_duration_since(now);
+            // PARIX PATCH (2026-12-23): whether this round ends the session,
+            // so that the next one gets a full five minutes. See below.
+            let mut session_over = false;
 
             match select(
                 advertise(&mut peripheral, &server.server, adv, timeout),
@@ -357,7 +360,10 @@ async fn run_ble_keyboard<
                     .await
                     {
                         // When the profile changes, manually disconnect from the current host
-                        Either::Second(_) => disconnect(&conn).await,
+                        Either::Second(_) => {
+                            disconnect(&conn).await;
+                            session_over = true;
+                        }
                         // PARIX PATCH: the host let the link go (a Mac does so
                         // when it sleeps). Upstream advertises again at once,
                         // and a Mac that sleeps with a bonded keyboard
@@ -370,25 +376,54 @@ async fn run_ble_keyboard<
                         // it is told to forget us, is advertised to again at
                         // once, or the keyboard would vanish from the pairing
                         // list until a key.
-                        Either::First(_) if crate::state::current_ble_status().state == BleState::Connected => {
+                        // (2026-12-20: `ble_wait_for_key_after_host_drop =
+                        // false` in keyboard.toml gives upstream's behaviour
+                        // back, for a host that drops the link without
+                        // sleeping and should find the keyboard again by
+                        // itself. Whatever is typed while there is no link
+                        // is lost either way.)
+                        Either::First(_)
+                            if crate::BLE_WAIT_FOR_KEY_AFTER_HOST_DROP
+                                && crate::state::current_ble_status().state == BleState::Connected =>
+                        {
                             info!("[ble] host link ended, waiting for a key before advertising");
                             set_ble_state(BleState::Inactive);
                             wait_for_user_input().await;
+                            session_over = true;
                         }
-                        Either::First(_) => {}
+                        // (a link that was fully up and then ended also ends
+                        // the session; one that never got that far does not)
+                        Either::First(_) => {
+                            session_over = crate::state::current_ble_status().state == BleState::Connected;
+                        }
                     }
                 }
                 Either::First(Err(BleHostError::BleHost(Error::Timeout))) => {
                     warn!("Advertising timeout, sleep and wait for any key");
                     set_ble_state(BleState::Inactive);
 
-                    request_sleep();
+                    // PARIX PATCH (2026-12-23): only when the keyboard is
+                    // talking to nobody. This slept unconditionally, and
+                    // advertising runs beside a working USB connection too:
+                    // typing over the cable with no Bluetooth computer about,
+                    // the keyboard went to sleep under the user's fingers
+                    // every five minutes, lights, screen and trackpad supply
+                    // off until the next key. With an output in use the idle
+                    // clock decides alone; advertising still stops here and
+                    // starts again at the next key.
+                    let asleep = crate::state::active_transport().is_none();
+                    if asleep {
+                        request_sleep();
+                    }
 
                     // Wake on key or pointing activity after the advertising
                     // timeout.
                     wait_for_user_input().await;
 
-                    report_activity();
+                    if asleep {
+                        report_activity();
+                    }
+                    session_over = true;
                 }
                 Either::First(Err(e)) => {
                     #[cfg(feature = "defmt")]
@@ -396,11 +431,20 @@ async fn run_ble_keyboard<
                     error!("Advertise error: {:?}", e);
                     Timer::after_millis(200).await;
                 }
-                Either::Second(()) => {}
+                Either::Second(()) => session_over = true,
             };
 
             // Starts a fresh advertising session.
-            adv_deadline = None;
+            // PARIX PATCH (2026-12-23): only after a link that was fully up,
+            // a change of profile, or the timeout and the key that followed
+            // it. This ran after every connection, failed ones included,
+            // which is exactly what the deadline above is there to prevent:
+            // a computer holding a pairing the keyboard no longer has
+            // connects, fails and connects again, and each attempt bought
+            // another five minutes of advertising, for as long as it tried.
+            if session_over {
+                adv_deadline = None;
+            }
 
             // Skip the Inactive transition if we never moved off Advertising
             if crate::state::current_ble_status().state != BleState::Advertising {
@@ -612,7 +656,7 @@ async fn gatt_events_task(server: &Server<'_>, conn: &GattConnection<'_, '_, Def
                         } else {
                             #[cfg(feature = "host")]
                             match host_gatt_handler.handle_write(event.handle(), data, encrypted).await {
-                                HostWriteOutcome::Handled => {}
+                                HostWriteOutcome::Handled => HOST_TALKING.signal(()),
                                 HostWriteOutcome::CccdUpdated => cccd_updated = true,
                                 HostWriteOutcome::ControlPoint => control_point_write = true,
                                 HostWriteOutcome::Unhandled => {
@@ -794,7 +838,11 @@ pub(crate) async fn set_conn_params<
         // The first request is what Apple devices accept:
         // https://developer.apple.com/accessories/Accessory-Design-Guidelines.pdf
         (Duration::from_millis(15), 30, Duration::from_secs(6)),
-        // The second request is for best performance
+        // PARIX PATCH (2026-12-18): 11.25 ms, the shortest interval Apple
+        // grants a HID device. At 15 ms a Mac had the pointer's reports in
+        // pairs 66 times a second (measured: median gap 14.7 ms).
+        (Duration::from_micros(11250), 30, Duration::from_secs(6)),
+        // The last request is for best performance
         (Duration::from_micros(7500), 60, Duration::from_secs(6)),
     ];
 
@@ -816,9 +864,57 @@ pub(crate) async fn set_conn_params<
         .await;
     }
 
-    // Wait forever. This is because we want the conn params setting can be interrupted when the connection is lost.
-    // So this task shouldn't quit after setting the conn params.
-    core::future::pending::<()>().await;
+    // PARIX PATCH: quick answers while Vial is talking. With the latency
+    // above the keyboard listens only every 31st connection event when it
+    // has nothing to send, so each of Vial's requests waits up to 465 ms
+    // and Vial, which gives an answer 500 ms, errors out. While requests
+    // keep coming the keyboard listens on every event; fifteen seconds
+    // after the last one it goes back to saving power. This task still
+    // never ends, so losing the link can interrupt it as before.
+    //
+    // (2026-12-20) Only the latency changes: the interval and the timeout
+    // are the ones the host has granted, read from the link, and the latency
+    // put back afterwards is the one that was in force. This asked for 15 ms
+    // both times, which took a host that had granted 7.5 ms (Windows) down
+    // to 15 ms for the rest of the connection once Vial had talked.
+    loop {
+        HOST_TALKING.wait().await;
+        let before = conn.raw().params();
+        info!("[ble] host tool talking, listening on every event");
+        host_latency(stack, conn, before, 0).await;
+        while embassy_time::with_timeout(Duration::from_secs(15), HOST_TALKING.wait())
+            .await
+            .is_ok()
+        {}
+        info!("[ble] host tool quiet, back to saving power");
+        // (the interval as it is now, should the host have changed it meanwhile)
+        let now = conn.raw().params();
+        host_latency(stack, conn, now, before.peripheral_latency).await;
+    }
+}
+
+/// Set when the host's configuration tool (Vial) writes to the keyboard.
+pub(crate) static HOST_TALKING: Signal<crate::RawMutex, ()> = Signal::new();
+
+/// The link's own interval and timeout (`link`), with the given peripheral latency.
+async fn host_latency<'a, 'b, C: Controller + ControllerCmdSync<LeReadLocalSupportedFeatures>, P: PacketPool>(
+    stack: &Stack<'_, C, P>,
+    conn: &GattConnection<'a, 'b, P>,
+    link: trouble_host::connection::ConnParams,
+    max_latency: u16,
+) {
+    update_conn_params(
+        stack,
+        conn.raw(),
+        &RequestedConnParams {
+            min_connection_interval: link.conn_interval,
+            max_connection_interval: link.conn_interval,
+            max_latency,
+            supervision_timeout: link.supervision_timeout,
+            ..Default::default()
+        },
+    )
+    .await;
 }
 
 /// Serve one host keyboard connection.

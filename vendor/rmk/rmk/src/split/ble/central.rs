@@ -16,7 +16,9 @@ use crate::ble::sleep::report_activity;
 use crate::ble::{update_ble_phy, update_conn_params, wait_for_stack_started};
 use crate::event::{EventSubscriber, SleepStateEvent, SubscribableEvent};
 use crate::split::ble::PeerAddress;
-use crate::split::driver::{PeripheralManager, SplitDriverError, SplitReader, SplitWriter, set_peripheral_connected};
+use crate::split::driver::{
+    PeripheralManager, SplitDriverError, SplitReader, SplitWriter, release_peripheral_keys, set_peripheral_connected,
+};
 use crate::split::{PeripheralMatrixConfig, SPLIT_MESSAGE_MAX_SIZE, SplitMessage};
 use crate::storage::{StorageItem, StorageKey, StorageValue, read, store_unchecked};
 
@@ -251,6 +253,8 @@ pub(crate) async fn run_peripheral_session<
             error!("BLE central error: {:?}", e);
         }
         set_peripheral_connected(id, false);
+        // PARIX PATCH (2026-12-23): its keys that were down go up with it.
+        release_peripheral_keys(id, matrix_config).await;
         // Dropping the last handle files a disconnect request that the stack
         // runner serves on its own; the pause lets that finish and lets the
         // peripheral advertise again, so the reconnect finds a clean state.
@@ -263,9 +267,23 @@ pub(crate) async fn run_peripheral_session<
 /// Default connection parameters for the central <-> peripheral connection.
 fn default_split_conn_params() -> RequestedConnParams {
     RequestedConnParams {
-        min_connection_interval: Duration::from_micros(7500),
-        max_connection_interval: Duration::from_micros(7500),
-        max_latency: 30, // 232.5ms, same as the awake subrate params
+        // PARIX PATCH (2026-12-18): 12.5 ms, not 7.5. This radio serves the
+        // host as well, a Mac at 15 ms (or 11.25): a split interval that
+        // divides the host's keeps the two links' events landing on each
+        // other, and each time one of them is skipped. Measured on the
+        // pointer's reports over Bluetooth: 6 in 100 arrived a slot or more
+        // late (30..74 ms). 12.5 is what zmk-split-conn-ladder's table has
+        // for a pointer and a Mac; its author saw a trackball's lag at 7.5
+        // and at 15 go at 16.25. Costs up to 5 ms on the right half's keys.
+        min_connection_interval: Duration::from_micros(12_500),
+        max_connection_interval: Duration::from_micros(12_500),
+        // PARIX PATCH (2026-12-20): 3, not 18. The peripheral may sleep
+        // through that many events, and what the central sends it waits
+        // meanwhile: the layer, for its lights and (now) the screen, came up
+        // to 237 ms late. 3 is 50 ms at most. Upstream's own figures for the
+        // peripheral: 38 uA at latency 30, 72 uA at 10 -- nothing beside
+        // the lights.
+        max_latency: 3,
         supervision_timeout: Duration::from_secs(6),
         ..Default::default()
     }
@@ -286,9 +304,13 @@ fn sleep_split_conn_params() -> RequestedConnParams {
         }
     } else {
         RequestedConnParams {
-            min_connection_interval: Duration::from_millis(200),
-            max_connection_interval: Duration::from_millis(200),
-            max_latency: 20, // ~4s
+            // PARIX PATCH (2026-12-20): 100 ms x 4, not 200 ms x 20. With no
+            // host connected the peripheral could ignore the central for
+            // 4 s after the first key, so its lights and screen came back
+            // late, and each of its own keys waited up to 200 ms.
+            min_connection_interval: Duration::from_millis(100),
+            max_connection_interval: Duration::from_millis(100),
+            max_latency: 4, // 0.5 s
             supervision_timeout: Duration::from_secs(15),
             ..Default::default()
         }
@@ -640,6 +662,8 @@ async fn update_conn_params_on_sleep_change<
     let mut sleeping = crate::state::current_sleep_state();
 
     let mut sleeping_conn_param_applied = false;
+    // PARIX PATCH (2026-12-23): how long to wait before asking again.
+    let mut retry = Duration::from_secs(2);
 
     loop {
         if sleeping != sleeping_conn_param_applied {
@@ -665,9 +689,23 @@ async fn update_conn_params_on_sleep_change<
 
             if sent {
                 sleeping_conn_param_applied = sleeping;
+                retry = Duration::from_secs(2);
             }
         }
 
-        sleeping = sleep_events.next_event().await.0;
+        // PARIX PATCH (2026-12-23): a request that was not taken is made
+        // again, after 2 s, then 4, up to 32. It used to wait for the next
+        // change of sleep state: a wake whose request failed left this link
+        // on its sleeping parameters, and the other half's keys slow, until
+        // the keyboard had slept and woken once more.
+        if sleeping == sleeping_conn_param_applied {
+            sleeping = sleep_events.next_event().await.0;
+        } else {
+            warn!("[split] connection parameters not applied, asking again");
+            if let Either::First(event) = select(sleep_events.next_event(), Timer::after(retry)).await {
+                sleeping = event.0;
+            }
+            retry = (retry * 2).min(Duration::from_secs(32));
+        }
     }
 }

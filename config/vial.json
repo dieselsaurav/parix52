@@ -87,6 +87,21 @@
       "name": "LIGHT_COL",
       "title": "Next base layer colour",
       "shortName": "Base\ncolour"
+    },
+    {
+      "name": "PTR_SLOW",
+      "title": "Pointer one step slower",
+      "shortName": "Ptr\n-"
+    },
+    {
+      "name": "PTR_FAST",
+      "title": "Pointer one step faster",
+      "shortName": "Ptr\n+"
+    },
+    {
+      "name": "SNIPER",
+      "title": "Pointer slow while held",
+      "shortName": "Snipe"
     }
   ],
   "layouts": {

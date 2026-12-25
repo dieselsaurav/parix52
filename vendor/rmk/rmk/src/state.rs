@@ -188,6 +188,24 @@ mod tests {
         })
     }
 
+    /// PARIX PATCH (2026-12-23): after the keyboard's all-up report come the
+    /// mouse's, the media keys' and the system keys', and nothing after them.
+    fn assert_other_all_up_reports(mut next: impl FnMut() -> Option<Report>) {
+        assert!(
+            matches!(next(), Some(Report::MouseReport(r)) if r == crate::hid::MouseReport::default()),
+            "an all-up mouse report should follow"
+        );
+        assert!(
+            matches!(next(), Some(Report::MediaKeyboardReport(r)) if r.usage_id == 0),
+            "an all-up media report should follow"
+        );
+        assert!(
+            matches!(next(), Some(Report::SystemControlReport(r)) if r.usage_id == 0),
+            "an all-up system report should follow"
+        );
+        assert!(next().is_none(), "nothing should follow the all-up reports");
+    }
+
     fn assert_all_up_keyboard_report(report: Report) {
         match report {
             Report::KeyboardReport(r) => {
@@ -324,10 +342,7 @@ mod tests {
                 .try_receive()
                 .expect("USB_REPORT_CHANNEL should contain keyboard all-up report"),
         );
-        assert!(
-            USB_REPORT_CHANNEL.try_receive().is_err(),
-            "USB_REPORT_CHANNEL should contain only the all-up report"
-        );
+        assert_other_all_up_reports(|| USB_REPORT_CHANNEL.try_receive().ok());
     }
 
     #[cfg(not(feature = "_no_usb"))]
@@ -360,10 +375,7 @@ mod tests {
                 .try_receive()
                 .expect("USB_REPORT_CHANNEL should contain keyboard all-up report"),
         );
-        assert!(
-            USB_REPORT_CHANNEL.try_receive().is_err(),
-            "USB_REPORT_CHANNEL should contain only the all-up report"
-        );
+        assert_other_all_up_reports(|| USB_REPORT_CHANNEL.try_receive().ok());
     }
 
     #[cfg(all(not(feature = "_no_usb"), feature = "_ble"))]
@@ -389,10 +401,7 @@ mod tests {
                 .try_receive()
                 .expect("BLE_REPORT_CHANNEL should contain keyboard all-up report"),
         );
-        assert!(
-            BLE_REPORT_CHANNEL.try_receive().is_err(),
-            "BLE_REPORT_CHANNEL should contain only the all-up report"
-        );
+        assert_other_all_up_reports(|| BLE_REPORT_CHANNEL.try_receive().ok());
     }
 
     #[cfg(not(feature = "_no_usb"))]

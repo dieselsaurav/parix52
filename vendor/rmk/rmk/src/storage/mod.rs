@@ -355,9 +355,18 @@ const fn fnv_hash(mut hash: u32, bytes: &[u8]) -> u32 {
 
 /// FNV-1a over everything that frames stored bytes: rmk version, commit and features.
 /// A mismatch could decode an item as the wrong variant, so the storage is erased.
+/// PARIX PATCH: see `SCHEMA_HASH`. Upstream revision, then our own count.
+const PARIX_STORAGE_SCHEMA: &str = "775a767-1";
+
 pub(crate) const SCHEMA_HASH: u32 = {
     let mut hash = fnv_hash(FNV_OFFSET, env!("CARGO_PKG_VERSION").as_bytes());
-    hash = fnv_hash(hash, env!("RMK_COMMIT").as_bytes());
+    // PARIX PATCH (2026-12-20): a fixed schema string, not `RMK_COMMIT`.
+    // The commit is whatever `git log -1 -- .` says at build time, and in
+    // CI's shallow checkout that is the head commit: every release had a
+    // new hash and erased the pairings and the Vial edits on first boot.
+    // Raise the number after the dash when a change to vendor/rmk alters
+    // what is stored or how (StorageData, its keys, the postcard framing).
+    hash = fnv_hash(hash, PARIX_STORAGE_SCHEMA.as_bytes());
     // Features gate variants of the two enums, shifting their postcard tags.
     hash = fnv_hash(hash, env!("RMK_FEATURES").as_bytes());
     // `keyboard.toml` sizes decide how a stored value is framed.

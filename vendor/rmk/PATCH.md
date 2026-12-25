@@ -183,3 +183,160 @@ rewritten), the per-page erase counter in nrf-mpsl. The whitelist-advertising
 patch (profile stealing between two bonded hosts) is not carried over; the
 keyboard is used with one computer at a time. The storage capacity check and
 the bootloader-jump watchdog guard are gone with the Bootloader key.
+
+## Pointer speed keys, sniper, drag, and the Mac's trackpad curve (Parix 42, 2026-12-11)
+
+`rmk/src/input_device/pointing.rs`, `rmk/src/input_device/iqs5xx.rs`, `rmk/src/keyboard.rs`.
+User12 / User13 step the pointer speed (saved, slot 2), User14 is the sniper while held,
+The pointer's acceleration is the Mac's own trackpad curve, the only one. The pad's
+tap-then-hold drag is a state machine in the IQS5xx driver; the processor holds the button.
+
+`MAC_GAIN` in pointing.rs is generated (the why is in the comment above it). `MEAS` is
+what `scripts/ptrcal.swift` recorded for the User15 sweep, points per report by counts per
+report:
+
+```python
+import math
+def curve(gL, gP, gC, x0, x1):
+    def f(x):
+        if x <= x0: return gL*x + (gP*x)**2 + (gC*x)**3
+        y0 = gL*x0 + (gP*x0)**2 + (gC*x0)**3
+        m0 = gL + 2*gP*gP*x0 + 3*gC**3*x0*x0
+        if x <= x1: return y0 + m0*(x - x0)
+        y1 = y0 + m0*(x1 - x0); a = 2*y1*m0; b = y1*y1 - a*x1
+        return math.sqrt(a*x + b)
+    return f
+T = curve(0.96, 0.83, 0.12, 7.1, 18.0)   # built-in trackpad, HIDAccelCurves index 0.6875
+MEAS = [(0, 0.0),
+        (1, 0.203),
+        (2, 0.407),
+        (3, 0.895),
+        (4, 1.895),
+        (5, 2.898),
+        (6, 3.898),
+        (8, 5.902),
+        (10, 7.902),
+        (12, 9.907),
+        (14, 11.91),
+        (16, 13.91),
+        (20, 17.913),
+        (24, 21.922),
+        (28, 29.23),
+        (32, 39.027),
+        (40, 58.622),
+        (48, 78.215),
+        (56, 97.808),
+        (64, 117.402),
+        (80, 144.2)]
+def inv(y):
+    for (c0, g0), (c1, g1) in zip(MEAS, MEAS[1:]):
+        if y <= g1: return c0 + (c1 - c0)*(y - g0)/(g1 - g0)
+    (c0, g0), (c1, g1) = MEAS[-2], MEAS[-1]
+    return c1 + (y - g1)*(c1 - c0)/(g1 - g0)
+CPI, DT = 818.0, 0.009                   # pad counts/inch, seconds per report
+for k in (40, 55, 70, 85, 100, 125, 150, 175, 200):
+    print([round(inv(96*DT*k/100*T(max(s, 1)/(CPI*DT))) / max(s, 1) * 1024) for s in range(160)])
+```
+
+## Trackpad and Vial fixes (Parix 42, 2026-12-14 to 2026-12-18)
+
+`rmk/src/input_device/iqs5xx.rs`, `rmk/src/input_device/pointing.rs`, `rmk/src/channel.rs`,
+`rmk/src/ble/mod.rs`. Each has its reason in a `PARIX PATCH` comment where it is.
+
+- One two-finger gesture a touch (`TwoFinger`), no tap as two fingers leave
+  (`TAP_AFTER_TWO`), zoom only after `ZOOM_START` counts. `GESTURE_DEBUG` (off) and its
+  handler in pointing.rs are a temporary readout and can go.
+- `press_and_hold` is now the left button held while the finger stays, as QMK's
+  `azoteq_iqs5xx.c` has it; it was a right click. `drag` (tap-then-hold) is kept, off.
+- `STUCK_TOUCH`: a touch silent for 12 s has the IC reseeded (System Control 0 bit 3).
+- LP1 / LP2 report rates written (40 / 80 ms); they were the module's stored values.
+- Pointer travel is carried, not queued, while a report waits for the host
+  (`PointingProcessor::carry`, `channel::report_queue_busy`).
+- `HOST_TALKING`: peripheral latency 0 on the host link while Vial writes, 30 again 15 s
+  after. Vial's requests took ~420 ms each to arrive; ~30 ms now (measured from a Mac).
+  Vial 0.7.3's desktop app still fails over Bluetooth on macOS: its bundled hidapi
+  0.10.1 has every write refused. Not a firmware matter as far as is known.
+- Known, not fixed: a dynamic-keymap buffer read (0x12) asking for more than 28 bytes
+  makes the keyboard drop the link (seen from a test script; Vial does not send one).
+
+## The screen on the peripheral, the pad on the central (Parix 42, 2026-12-18)
+
+`rmk/src/panel.rs` (new), `SplitMessage::Panel`, `event::PanelEvent`, and calls to
+`panel::changed()` in battery.rs, pointing.rs and display/mod.rs. The halves swapped
+roles so that the trackpad is read on the half that talks to the host; panel.rs carries
+to the peripheral's status screen what only the central knows (its battery, the pointer
+speed, the sniper, the screen brightness). Also: split interval 12.5 ms (was 7.5) and a
+host interval request of 11.25 ms, both for the pointer over Bluetooth; the reasons are
+in the comments in `split/ble/central.rs` and `ble/mod.rs`.
+
+## On the Parix 52: the Parix 42's changes, and a reviewer's fixes (2026-12-20, branch `from-parix42`)
+
+**On a Parix 52 since 2026-12-25** (both halves flashed; Kumar: "works"). The pieces
+were not checked one by one, and the pointer curve is still unmeasured on this pad.
+
+From the Parix 42 (the sections above), with these differences: the pointer keys are
+User16 / User17 (slower / faster) and User18 (sniper), the calibration sweep User19 and
+not on the keymap, because User12..User15 are the key lights here; `MAC_GAIN` is made for
+the Cirque pad (`CPI, DT = 340.0, 0.010` in the Python above, from the datasheet's range
+over `cursor_divisor = 3`, not measured); the IQS5xx driver and its gestures are not here.
+
+From a review of commit 301802d (Vijayendra Vasu, 2026-12-20), each with its reason in a
+`PARIX PATCH` comment where it is:
+
+- `storage/mod.rs`: the schema hash takes a fixed string (`PARIX_STORAGE_SCHEMA`), not
+  `RMK_COMMIT`. CI's shallow checkout gave every release a new commit there, and each
+  release erased the pairings and the Vial edits. **Raise the number in that string when
+  a change here alters what is stored.** The first build with this still wipes once.
+- `ble/adv.rs`: a host is advertised to every 30 ms for the first 30 s, then every 200 ms.
+- `ble/mod.rs`, `rmk-config` (`ble_wait_for_key_after_host_drop`, default true),
+  `rmk-types/build.rs`: the wait for a key after the host drops the link can be switched
+  off in keyboard.toml.
+- `split/ble/central.rs`: awake latency 3 (was 18 at 12.5 ms; 30 at 7.5 ms on main);
+  no-host sleep 100 ms x 4 (was 200 ms x 20).
+- keyboard.toml: `debounce_time = 5`. `.cargo/config.toml`: `DEFMT_LOG = "info"`.
+
+## From the second review (2026-12-23, branch `from-parix42`)
+
+**On a Parix 52 since 2026-12-25** (both halves flashed; Kumar: "works"; the fixes
+were not checked one by one). From a report on commit 301802d dated 2026-12-22
+(`Parix-52-firmware-problems-report.pdf`; its item numbers in brackets). That report
+reads `main`, where the left half is the central; here the right half is. Each change
+has its reason in a `PARIX PATCH (2026-12-23)` comment where it is.
+
+- `split/driver.rs`, `split/ble/central.rs` [C4]: the central keeps a bit for each key
+  of the other half that is down, and releases them all when that half's link ends. A
+  release that never arrived left its key, Shift or layer held for good.
+- `ble/mod.rs` [H7]: the advertising timeout puts the keyboard to sleep only when no
+  output is in use. It slept every five minutes under a user typing over USB.
+- `ble/mod.rs` [L2]: the five-minute advertising deadline starts afresh only after a
+  link that was fully up, a change of profile, or the timeout and its key; not after a
+  connection that failed.
+- `keymap.rs` (`set_auto_layer`), `input_device/pointing.rs` [H8]: the trackpad holds
+  its layer on through a flag of its own, so its timeout and the layer keys no longer
+  switch the layer off under each other; the layer stays while a mouse button is down;
+  the scroll report carries the buttons that are down.
+- `event/state.rs`, `split/driver.rs` [M4]: the layer is sent to the other half when
+  its link comes up. [H3]: typing speed is no longer forwarded to it.
+- `split/ble/central.rs` [M5]: a split-link parameter request that was not taken is
+  made again (2 s, doubling to 32 s).
+- `channel.rs` [L9]: an output switch releases mouse, media and system keys on the
+  output left behind, not only the keyboard's. Three tests in `state.rs` follow.
+- `keyboard.rs`, `keyboard/morse.rs` [L12]: three `assert!`s in the key path log and
+  drop the key instead of stopping the keyboard.
+- `src/status.rs`, `src/status_view.rs` [L1]: `BT2-` for "paired, not looking, press a
+  key"; `BT2..` only while advertising.
+
+Left alone, and why: [C1] by disconnect reason (which reason a sleeping Mac gives is not
+known; guessing wrong brings back the wake loop of 2026-10-26); [H5] directed advertising
+and an accept list (untried on Windows); [M1], [M8] the host link's numbers (the report
+itself says to measure first, and 11.25 ms was measured on a Mac on 2026-12-18); [M3] a
+watchdog per task (a channel fed wrongly restarts a working keyboard); [L4] (a phone that
+holds a Bluetooth link would stop the keyboard waking a sleeping computer on the cable);
+[H1] queued reports and [H6] profiles for Vial-assigned keys (both change what the user
+feels; Kumar's decision).
+
+Tests (the `rmk` lib's, on the Mac, each in its own process): 276 of 288 pass. Eleven
+`auto_mouse_layer` tests fail on `main` too (this keyboard configures no slots for
+that feature). `pointing_activity_restarts_the_idle_timeout` has failed since the
+pointer-speed keys came over, on the Parix 42 as well: in the test nothing answers the
+read of the stored speed, so the processor's poll waits it out again and again.

@@ -12,7 +12,9 @@ use {crate::ble::profile::BleProfileAction, rmk_types::led_indicator::LedIndicat
 
 #[cfg(all(feature = "vial", feature = "_ble"))]
 use crate::VIAL_CHANNEL_SIZE;
-use crate::hid::{KeyboardReport, Report};
+use usbd_hid::descriptor::{MediaKeyboardReport, SystemControlReport};
+
+use crate::hid::{KeyboardReport, MouseReport, Report};
 use crate::{REPORT_CHANNEL_SIZE, RawMutex};
 
 type ReportChannel = Channel<RawMutex, Report, REPORT_CHANNEL_SIZE>;
@@ -74,6 +76,12 @@ pub(crate) fn try_send_hid_report(report: Report) {
     }
 }
 
+/// PARIX PATCH: whether reports are waiting for the active transport's
+/// writer (see the pointing processor's `carry`).
+pub(crate) fn report_queue_busy() -> bool {
+    active_report_channel().is_some_and(|(_, ch)| !ch.is_empty())
+}
+
 /// Drains queued reports for `transport` and leaves an all-up keyboard report
 /// for its writer. Called on active-transport flips so the previous host
 /// releases any pressed keys without replaying stale queued reports later.
@@ -81,6 +89,12 @@ pub(crate) fn clear_and_release_report_channel(transport: ConnectionType) {
     if let Some(ch) = report_channel(transport) {
         ch.clear();
         let _ = ch.try_send(Report::KeyboardReport(KeyboardReport::default()));
+        // PARIX PATCH (2026-12-23): and the other kinds. A mouse button or a
+        // media key held across the switch stayed down on the computer left
+        // behind (the trackpad's own click among them).
+        let _ = ch.try_send(Report::MouseReport(MouseReport::default()));
+        let _ = ch.try_send(Report::MediaKeyboardReport(MediaKeyboardReport { usage_id: 0 }));
+        let _ = ch.try_send(Report::SystemControlReport(SystemControlReport { usage_id: 0 }));
     }
 }
 

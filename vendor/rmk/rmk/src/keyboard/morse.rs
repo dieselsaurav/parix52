@@ -11,7 +11,12 @@ use crate::keymap::KeyMap;
 impl<'a> Keyboard<'a> {
     // When a morse key reaches timeout after press / release
     pub(crate) async fn handle_morse_timeout(&mut self, key: &HeldKey) {
-        assert!(key.action.is_morse());
+        // PARIX PATCH (2026-12-23): was an `assert!`; a panic stops the
+        // keyboard until the watchdog restarts it.
+        if !key.action.is_morse() {
+            error!("Morse timeout for a key that is not a morse key, ignored");
+            return;
+        }
 
         match key.state {
             KeyState::Pressed(pattern) => {
@@ -62,7 +67,11 @@ impl<'a> Keyboard<'a> {
         event_time: Instant,
     ) {
         debug!("Processing morse keys: {:?}", event);
-        assert!(key_action.is_morse());
+        // PARIX PATCH (2026-12-23): was an `assert!`, as above.
+        if !key_action.is_morse() {
+            error!("Not a morse key, ignored: {:?}", event);
+            return;
+        }
 
         // Process the morse key
         if event.pressed {

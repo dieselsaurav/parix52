@@ -11,8 +11,19 @@ use serde::{Deserialize, Serialize};
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct LayerChangeEvent(pub u8);
 
+/// PARIX PATCH (2026-12-23): the layer last announced, for whoever arrives
+/// after the announcement (the other half, when its link comes back).
+static TOP_LAYER: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+
+/// The top layer as last announced by a [`LayerChangeEvent`].
+#[cfg(feature = "split")]
+pub(crate) fn current_layer() -> u8 {
+    TOP_LAYER.load(core::sync::atomic::Ordering::Relaxed)
+}
+
 impl LayerChangeEvent {
     pub fn new(layer: u8) -> Self {
+        TOP_LAYER.store(layer, core::sync::atomic::Ordering::Relaxed);
         Self(layer)
     }
 }
@@ -75,3 +86,12 @@ impl LightEvent {
 }
 
 impl_payload_wrapper!(LightEvent, u16);
+
+/// PARIX PATCH: what a peripheral's status screen needs from the central
+/// changed; the payload is packed as `crate::panel` describes.
+#[event(channel_size = 2, pubs = 6, subs = 2)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, MaxSize)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct PanelEvent(pub u32);
+
+impl_payload_wrapper!(PanelEvent, u32);

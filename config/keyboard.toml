@@ -1,7 +1,14 @@
 # ============================================================================
-# corne-rmk — Corne (crkbd) split, 2x nice!nano (nRF52840), wireless BLE.
-#   Left half  = central    (talks USB/BLE to the host, owns the keymap, runs Vial)
-#   Right half = peripheral (talks BLE to the central only)
+# Parix 52 — 52-key split (5 rows x 6 columns a half), 2x nice!nano
+# (nRF52840), wireless BLE. Began as the Corne port (corne-rmk).
+#   Right half = central    (talks USB/BLE to the host, owns the keymap, runs
+#                            Vial; carries the trackpad)
+#   Left half  = peripheral (talks BLE to the central only; carries the screen)
+# The halves changed roles on 20 Dec 2026, as the Parix 42's did on 18 Dec:
+# with the left as central every reading of the pad crossed the link between
+# the halves before it went to the host, and over Bluetooth the pointer
+# lagged. The matrix did not move: the left is still columns 0-5, the right
+# 6-11. USB now goes in the RIGHT half.
 #
 # Ported from the ZMK config (dieselsaurav/zmk-for-keyboards corne) with the
 # feature set of the sofle-rmk port (dieselsaurav/rmk-for-sofle); schema
@@ -39,6 +46,16 @@ dcdc_reg1 = false
 # ----------------------------------------------------------------------------
 [rmk]
 ble_profiles_num = 4
+# Debounce 5 ms (RMK's default is 20; QMK's and ZMK's is 5), with the default
+# (deferred) debouncer: a change counts once it has read the same for this
+# long, on the press and on the release. 2026-12-20, not yet tried on a board:
+# if a key doubles, this is the number to raise.
+debounce_time = 5
+# After the computer ends the link (a Mac does when it sleeps) the keyboard
+# stays quiet until a key is pressed; advertising at once kept waking a Mac
+# (2026-10-26). false = advertise at once, for a computer that drops the link
+# without sleeping.
+ble_wait_for_key_after_host_drop = true
 # 14 combos ported from ZMK (default slot limit is 8)
 combo_max_num = 16
 # Two idle stages, counted from the last key or pointer move on either half:
@@ -93,9 +110,8 @@ default_tx_power = 8
 unlock_keys = [[4, 5], [4, 4]]
 
 # ----------------------------------------------------------------------------
-# ELECTRICAL matrix: 4 rows x 12 cols (6 cols per half), 42 keys used.
-# Row 3 = thumb row: (3,3)-(3,5) left, (3,6)-(3,8) right — same as the ZMK
-# matrix transform. ,L/,R tags feed unilateral_tap in the HRM morse profile.
+# ELECTRICAL matrix: 5 rows x 12 cols (6 cols per half), 52 keys used.
+# Row 4 = thumb row: (4,4)-(4,5) left, (4,6)-(4,7) right. ,L/,R tags feed unilateral_tap in the HRM morse profile.
 # ----------------------------------------------------------------------------
 [layout]
 rows = 5
@@ -210,12 +226,15 @@ No F10 F1 F2 F3    Pause          No No     No    No   No   No
 # pairs of thumbs: the left pair is what the free hand reaches while the right
 # hand is on the pad, the right pair serves keyboard mousing from Grave.
 # ZMK MCLK/LCLK/RCLK = RMK Btn3/Btn1/Btn2.
+# Left hand, W and E: pointer slower / faster (User16 / User17, saved); G:
+# sniper, the pointer at a fraction of its speed while held (User18). As on
+# the Parix 42, where they are User12..User14; here those are the key lights.
 [[keymap.layer]]
 name = "MOUSE"
 keys = """
-No No   No   No    No     No    No             No             No           No              No No
-No No   No   No    No     No    No             No             No           No              No No
-No LGui LAlt LCtrl LShift No    MouseLeft      MouseDown      MouseUp      MouseRight      No No
+No No   No     No     No     No     No             No             No           No              No No
+No No   User16 User17 No     No     No             No             No           No              No No
+No LGui LAlt   LCtrl  LShift User18 MouseLeft      MouseDown      MouseUp      MouseRight      No No
 No No   No   No    No     No    MouseWheelLeft MouseWheelDown MouseWheelUp MouseWheelRight No No
                    MouseBtn1 MouseBtn2 MouseBtn1  MouseBtn2
 """
@@ -286,57 +305,26 @@ TL = { enable_flow_tap = false, normal_mode = true, hold_timeout = "200ms", gap_
 [split]
 connection = "ble"
 
-# ---- LEFT half = central ----
+# ---- RIGHT half = central ----
 [split.central]
 rows = 5
 cols = 6
 row_offset = 0
-col_offset = 0
+col_offset = 6
 ble_addr = [0x52, 0x10, 0x58, 0x49, 0x72, 0xd5]
 battery_adc_pin = "vddh"
 adc_divider_measured = 2000
 adc_divider_total = 2806
 
-# Corne left wiring: rows pro_micro 4,5,6,7; cols 21,20,19,18,15,14.
-# Default (deferred) debouncer: the eager "fast" one caused stuck/repeating
-# keys on the sofle port — keep the default here too.
+# Corne right wiring: rows pro_micro 4,5,6,7; cols pro_micro 14,15,18,19,20,21
+# from the inner column out. Default (deferred) debouncer: the eager "fast"
+# one caused stuck/repeating keys on the sofle port — keep the default here too.
 [split.central.matrix]
-matrix_type = "normal"
-row_pins = ["P0_22", "P0_24", "P1_00", "P0_11", "P1_04"]
-col_pins = ["P0_31", "P0_29", "P0_02", "P1_15", "P1_13", "P1_11"]
-
-# Central OLED — SSD1306 128x32, ZMK-built-in-style status renderer
-# (output/profile, battery, layer name). Event-driven only.
-# If content renders upside-down for your mount, change rotation to 180.
-[split.central.display]
-driver = "ssd1306"
-size = "128x32"
-rotation = 0
-renderer = "crate::status::StatusRenderer"
-
-[split.central.display.protocol.i2c]
-instance = "TWISPI0"
-sda = "P0_17"
-scl = "P0_20"
-
-# ---- RIGHT half = peripheral ----
-[[split.peripheral]]
-rows = 5
-cols = 6
-row_offset = 0
-col_offset = 6
-ble_addr = [0x53, 0x10, 0x58, 0x49, 0x72, 0xe6]
-battery_adc_pin = "vddh"
-adc_divider_measured = 2000
-adc_divider_total = 2806
-
-# Right half mirrors the left: cols pro_micro 14,15,18,19,20,21.
-[split.peripheral.matrix]
 matrix_type = "normal"
 row_pins = ["P0_22", "P0_24", "P1_00", "P0_11", "P1_04"]
 col_pins = ["P1_11", "P1_13", "P1_15", "P0_02", "P0_29", "P0_31"]
 
-# Right (peripheral): Cirque TM040040-2024-303 trackpad on the display header,
+# Right (central): Cirque TM040040-2024-303 trackpad on the display header,
 # in place of the OLED. SPI build (R1 fitted), curved overlay. Pad "SCK" ->
 # header pad 2 (P0.20), "SI" -> pad 1 (P0.17), "SS" -> pad 5 (P0.06), "SO" ->
 # nice!nano D9 (P1.06), "DR" -> D10 (P0.09, NFC pin used as GPIO); VDD/GND on
@@ -346,7 +334,7 @@ col_pins = ["P1_11", "P1_13", "P1_15", "P0_02", "P0_29", "P0_31"]
 # the finger's up/down, so the axes are swapped. 2026-10-03: the pad now sits
 # with its notched corner at the TOP; with that, X is not inverted (it was
 # with the notch at the bottom). (Processor order: invert, then swap.)
-[[split.peripheral.input_device.pinnacle]]
+[[split.central.input_device.pinnacle]]
 name = "trackpad"
 id = 0
 # curved_overlay applies Cirque's gain/edge values for their curved overlay.
@@ -384,9 +372,41 @@ proc_swap_xy = true
 proc_invert_x = false
 proc_invert_y = true
 
-[split.peripheral.input_device.pinnacle.spi]
+[split.central.input_device.pinnacle.spi]
 instance = "TWISPI0"
 sck = "P0_20"
 mosi = "P0_17"
 miso = "P1_06"
 cs = "P0_06"
+
+# ---- LEFT half = peripheral ----
+[[split.peripheral]]
+rows = 5
+cols = 6
+row_offset = 0
+col_offset = 0
+ble_addr = [0x53, 0x10, 0x58, 0x49, 0x72, 0xe6]
+battery_adc_pin = "vddh"
+adc_divider_measured = 2000
+adc_divider_total = 2806
+
+# Left half: cols pro_micro 21,20,19,18,15,14 from the outer column in.
+[split.peripheral.matrix]
+matrix_type = "normal"
+row_pins = ["P0_22", "P0_24", "P1_00", "P0_11", "P1_04"]
+col_pins = ["P0_31", "P0_29", "P0_02", "P1_15", "P1_13", "P1_11"]
+
+# Left OLED — SSD1306 128x32, status renderer (output/profile, battery, layer
+# name). Event-driven only. What it shows of the central comes over the link
+# between the halves (vendor/rmk panel.rs).
+# If content renders upside-down for your mount, change rotation to 180.
+[split.peripheral.display]
+driver = "ssd1306"
+size = "128x32"
+rotation = 0
+renderer = "crate::status::StatusRenderer"
+
+[split.peripheral.display.protocol.i2c]
+instance = "TWISPI0"
+sda = "P0_17"
+scl = "P0_20"

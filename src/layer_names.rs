@@ -6,9 +6,12 @@
 
 /// Selecting this layer blanks the OLEDs and kills the RGB (MEDIA-layer TG(7)).
 pub const DISPLAY_OFF_LAYER: u8 = 7;
+/// The MOUSE layer: the status screen shows the pointer's speed while it is on.
+#[allow(dead_code)]
+pub const MOUSE_LAYER: u8 = 6;
 
-/// Layer names — array index = layer number.  Used by `src/status.rs` (central
-/// binary only); peripheral binary only needs `DISPLAY_OFF_LAYER`.
+/// Layer names — array index = layer number.  Used by `src/status.rs` (the left
+/// half, the peripheral since 2026-12-20).
 #[allow(dead_code)]
 pub const LAYER_NAMES: [&str; 8] =
     ["BASE", "NAV", "NUM", "MEDIA", "SYM", "FUN", "MOUSE", "DISPOFF"];

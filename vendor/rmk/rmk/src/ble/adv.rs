@@ -94,8 +94,10 @@ impl Adv<'_> {
 
     /// A host link can afford a slow interval and gains from 2M; every other
     /// peer is RMK's own hardware, where reaching it fast matters more.
-    fn params(&self) -> AdvertisementParameters {
+    fn params(&self, fast: bool) -> AdvertisementParameters {
         let (phy, interval) = match self {
+            // PARIX PATCH: 30 ms for the first `HOST_FAST_ADV` (see `advertise`).
+            Self::Host { .. } if fast => (PhyKind::Le2M, Duration::from_millis(30)),
             Self::Host { .. } => (PhyKind::Le2M, Duration::from_millis(200)),
             _ => (PhyKind::Le1M, Duration::from_millis(50)),
         };
@@ -110,6 +112,9 @@ impl Adv<'_> {
     }
 }
 
+/// PARIX PATCH: how long a host is advertised to at the fast interval.
+const HOST_FAST_ADV: Duration = Duration::from_secs(30);
+
 /// Broadcast `adv` and hand back the connection a central makes on it, or
 /// [`Error::Timeout`] if none does within `timeout`.
 pub(crate) async fn advertise<'a, 'b, C: Controller, const ATT: usize, const CONN: usize>(
@@ -119,7 +124,24 @@ pub(crate) async fn advertise<'a, 'b, C: Controller, const ATT: usize, const CON
     timeout: Duration,
 ) -> Result<GattConnection<'a, 'b, DefaultPacketPool>, BleHostError<C::Error>> {
     let mut buf = [0; 31];
-    let advertiser = peripheral.advertise(&adv.params(), adv.build(&mut buf)?).await?;
+    // PARIX PATCH (2026-12-20): to a host, a packet every 30 ms for the first
+    // 30 s, then every 200 ms as before. Advertising starts on a key (after
+    // the host dropped the link, or after the advertising timeout) and what
+    // is typed until the host has reconnected is lost: at 200 ms a host that
+    // scans in short windows took its time to find the keyboard. 30 s at
+    // 30 ms is what Apple's accessory guidelines ask for; the extra current
+    // is for those 30 s only.
+    let mut timeout = timeout;
+    if matches!(adv, Adv::Host { .. }) && timeout > HOST_FAST_ADV {
+        let advertiser = peripheral.advertise(&adv.params(true), adv.build(&mut buf)?).await?;
+        if let Ok(conn) = with_timeout(HOST_FAST_ADV, advertiser.accept()).await {
+            return Ok(conn?.with_attribute_server(server)?);
+        }
+        // (`accept` took the advertiser, and letting it go stops it; the
+        // slow one starts below)
+        timeout -= HOST_FAST_ADV;
+    }
+    let advertiser = peripheral.advertise(&adv.params(false), adv.build(&mut buf)?).await?;
     let conn = with_timeout(timeout, advertiser.accept())
         .await
         .map_err(|_| Error::Timeout)??;

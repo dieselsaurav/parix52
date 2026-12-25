@@ -93,6 +93,61 @@ pub(crate) fn set_peripheral_battery(id: usize, battery: BatteryStatus) {
     }
 }
 
+/// PARIX PATCH (2026-12-23): the keys of each peripheral that the central
+/// believes are down, one bit a key (row * cols + col; a matrix of more than
+/// 128 keys is tracked only that far). A release that never arrives leaves
+/// its key held for good: the letter repeats, a hold-tap stays a modifier or
+/// a layer. The commonest way to lose one is the link itself ending with a
+/// key down, so [`release_peripheral_keys`] lets them all go when it does.
+static PERIPHERAL_KEYS_DOWN: BlockingMutex<crate::RawMutex, Cell<[u128; crate::SPLIT_PERIPHERALS_NUM]>> =
+    BlockingMutex::new(Cell::new([0; crate::SPLIT_PERIPHERALS_NUM]));
+
+fn note_peripheral_key(id: usize, index: usize, pressed: bool) {
+    if index >= 128 {
+        return;
+    }
+    PERIPHERAL_KEYS_DOWN.lock(|keys| {
+        let mut all = keys.get();
+        if let Some(down) = all.get_mut(id) {
+            if pressed {
+                *down |= 1 << index;
+            } else {
+                *down &= !(1 << index);
+            }
+            keys.set(all);
+        }
+    });
+}
+
+/// Release every key of peripheral `id` that is still down here. Called when
+/// its link ends: whatever it does with those keys from now on, this half
+/// will not hear of it. (A key still physically held when the link returns
+/// stays up until it is pressed again; its late release is then ignored.)
+pub(crate) async fn release_peripheral_keys(id: usize, matrix_config: PeripheralMatrixConfig) {
+    let down = PERIPHERAL_KEYS_DOWN.lock(|keys| {
+        let mut all = keys.get();
+        let down = all.get_mut(id).map(core::mem::take).unwrap_or(0);
+        keys.set(all);
+        down
+    });
+    if down == 0 || matrix_config.cols == 0 {
+        return;
+    }
+    let cols = matrix_config.cols as usize;
+    for index in 0..128usize {
+        if down & (1 << index) != 0 {
+            let (row, col) = ((index / cols) as u8, (index % cols) as u8);
+            info!("[split] link ended with key ({}, {}) down, releasing it", row, col);
+            publish_event_async(KeyboardEvent::key(
+                row + matrix_config.row_offset,
+                col + matrix_config.col_offset,
+                false,
+            ))
+            .await;
+        }
+    }
+}
+
 /// Latest battery status reported by peripheral `id`.
 #[cfg(feature = "_ble")]
 pub(crate) fn current_peripheral_battery_status(id: usize) -> Option<BatteryStatus> {
@@ -200,13 +255,15 @@ impl<T: SplitReader + SplitWriter> PeripheralManager<T> {
         let mut connection_sub = crate::event::ConnectionStatusChangeEvent::subscriber();
         #[cfg(feature = "_ble")]
         let mut clear_peer_sub = crate::event::ClearPeerEvent::subscriber();
-        #[cfg(feature = "display")]
-        let mut wpm_sub = crate::event::WpmUpdateEvent::subscriber();
+        // PARIX PATCH (2026-12-23): typing speed is no longer forwarded. No
+        // screen of this keyboard shows it, and it was one more message a
+        // second in the queue the computer's key reports share.
         #[cfg(feature = "display")]
         let mut modifier_sub = crate::event::ModifierEvent::subscriber();
         let mut sleep_sub = crate::event::SleepStateEvent::subscriber();
         // PARIX PATCH
         let mut light_sub = crate::event::LightEvent::subscriber();
+        let mut panel_sub = crate::event::PanelEvent::subscriber();
         #[cfg(feature = "dfu_split")]
         let mut dfu_sub = DfuCmdEvent::subscriber();
 
@@ -231,6 +288,13 @@ impl<T: SplitReader + SplitWriter> PeripheralManager<T> {
             return;
         }
 
+        // PARIX PATCH: and what its status screen shows of this half.
+        #[cfg(all(feature = "display", feature = "storage"))]
+        crate::display::load_display_brightness().await;
+        if self.send(&SplitMessage::Panel(crate::panel::bits())).await.is_err() {
+            return;
+        }
+
         // PARIX PATCH: and awake. The sleep state otherwise travels only on a
         // transition, and a peripheral that starts advertising wakes itself:
         // if the link dropped while the keyboard slept, the right half came
@@ -238,6 +302,17 @@ impl<T: SplitReader + SplitWriter> PeripheralManager<T> {
         // until the central next woke and slept.
         if self
             .send(&SplitMessage::SleepState(crate::state::current_sleep_state()))
+            .await
+            .is_err()
+        {
+            return;
+        }
+
+        // PARIX PATCH (2026-12-23): and the layer. It too travels only when
+        // it changes: a half whose link had dropped showed the layer it last
+        // heard of, on its screen and in its lights, until the next change.
+        if self
+            .send(&SplitMessage::Layer(crate::event::current_layer()))
             .await
             .is_err()
         {
@@ -264,7 +339,7 @@ impl<T: SplitReader + SplitWriter> PeripheralManager<T> {
                     },
                     e = sleep_sub.next_event().fuse() => SplitMessage::SleepState(e.0),
                     e = light_sub.next_event().fuse() => SplitMessage::Light(e.0),
-                    with_feature("display"): e = wpm_sub.next_event().fuse() => SplitMessage::Wpm(e.0),
+                    e = panel_sub.next_event().fuse() => SplitMessage::Panel(e.0),
                     with_feature("display"): e = modifier_sub.next_event().fuse() => SplitMessage::Modifier(e.modifier.into_bits()),
                 }
             };
@@ -314,6 +389,11 @@ impl<T: SplitReader + SplitWriter> PeripheralManager<T> {
                         error!("Invalid peripheral row/col: {} {}", key_pos.row, key_pos.col);
                         return;
                     }
+                    note_peripheral_key(
+                        self.id,
+                        key_pos.row as usize * self.matrix_config.cols as usize + key_pos.col as usize,
+                        e.pressed,
+                    );
                     publish_event_async(KeyboardEvent::key(
                         key_pos.row + self.matrix_config.row_offset,
                         key_pos.col + self.matrix_config.col_offset,

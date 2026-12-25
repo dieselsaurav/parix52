@@ -14,7 +14,7 @@
 //!     battery first); the base layer is dark unless switched on from the
 //!     keyboard, which also sets its colour and the overall brightness
 //!   - after a minute without a key or a pointer move the lights go dark
-//!     (the left half decides and tells the right); the supply stays on,
+//!     (the central, the right half, decides and tells the left); the supply stays on,
 //!     so a touch on the trackpad brings them back
 //!   - when the keyboard sleeps (RMK's idle sleep, `keyboard.toml`), the
 //!     module's VCC output is switched off at P0.13, the way ZMK's ext_power
@@ -61,7 +61,7 @@ pub struct RgbProcessor {
     side: Side,
     layer: u8,
     /// Base light on/off, its colour and the brightness, set from the
-    /// keyboard (Space + Y U O P); the left half sends them to the right.
+    /// keyboard (Space + Y U O P); the central (the right half) sends them to the left.
     light: LightSettings,
     /// A light key was just pressed with the base light on: show the base
     /// layer as it will look, in place of the layer the key sits on, until
@@ -177,7 +177,7 @@ impl RgbProcessor {
     }
 
     /// The lights follow the keyboard's sleep state, which is one state for
-    /// both halves: the central decides it and tells the right half, so a
+    /// both halves: the central decides it and tells the left half, so a
     /// key on either half lights both. (A lights timer of its own per half
     /// was tried and removed: a half that saw no keys went dark while the
     /// other was in use, and nothing told it to come back.)

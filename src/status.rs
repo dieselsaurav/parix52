@@ -74,7 +74,9 @@ impl DisplayRenderer<BinaryColor> for StatusRenderer {
 
         let bt = match ctx.ble_status.state {
             BleState::Connected => Bt::On,
-            _ if ctx.ble_status.bonded => Bt::Searching,
+            // (advertising is the only state in which it is looking)
+            BleState::Advertising if ctx.ble_status.bonded => Bt::Searching,
+            _ if ctx.ble_status.bonded => Bt::Waiting,
             _ => Bt::Unpaired,
         };
         let active = match ctx.active_output {
@@ -93,17 +95,22 @@ impl DisplayRenderer<BinaryColor> for StatusRenderer {
                 bt,
                 active,
                 prefer_bluetooth: ctx.preferred_output == ConnectionType::Ble,
+                // This is the left half, the peripheral: its own battery, and
+                // the right's as the central reports it over the link.
                 left: percent(&ctx.battery),
-                right: ctx.peripheral_batteries.first().and_then(|b| percent(b)),
-                right_linked: ctx.peripherals_connected.first().copied().unwrap_or(false),
+                right: rmk::panel::central_battery(),
+                right_linked: ctx.central_connected,
                 // The left knows at once; the right says so with its battery level.
                 left_charging: usb_powered() || charging(&ctx.battery),
-                right_charging: ctx.peripheral_batteries.first().is_some_and(|b| charging(b)),
+                right_charging: rmk::panel::central_charging(),
                 cmd: m.left_gui() || m.right_gui(),
                 opt: m.left_alt() || m.right_alt(),
                 ctrl: m.left_ctrl() || m.right_ctrl(),
                 shift: m.left_shift() || m.right_shift(),
                 caps: ctx.caps_lock,
+                pointer: (ctx.layer == crate::layer_names::MOUSE_LAYER)
+                    .then(rmk::input_device::pointing::pointer_speed_percent),
+                sniper: rmk::input_device::pointing::sniper_held(),
             },
         );
     }
